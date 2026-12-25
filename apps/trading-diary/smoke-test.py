@@ -13,6 +13,23 @@ with sync_playwright() as p:
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.goto((Path(__file__).parent/"index.html").as_uri())
     page.get_by_role("heading",name="Performance overview").wait_for()
+    # A real browser must enforce the built policy, not just parse its metadata.
+    # Only synthetic, inert markers are used; no external host is contacted.
+    page.evaluate("""() => {
+        window.qaCspViolations=[];
+        document.addEventListener('securitypolicyviolation',e=>qaCspViolations.push(e.effectiveDirective));
+        const script=document.createElement('script');
+        script.textContent='window.qaUnexpectedScript=1';
+        document.head.append(script);
+        const button=document.createElement('button');
+        button.setAttribute('onclick','window.qaUnexpectedHandler=1');
+        document.body.append(button);
+        button.click();
+        button.remove();
+        fetch('data:text/plain,qa').catch(()=>{});
+    }""")
+    page.wait_for_function("""() => ['script-src-elem','script-src-attr','connect-src'].every(x=>qaCspViolations.includes(x))""")
+    assert page.evaluate("typeof qaUnexpectedScript === 'undefined' && typeof qaUnexpectedHandler === 'undefined'")
     page.get_by_role("button",name="Accounts",exact=True).first.click()
     page.get_by_role("button",name="+ Add account",exact=True).click()
     page.locator('[name=name]').fill("QA evaluation")
@@ -29,9 +46,10 @@ with sync_playwright() as p:
     page.get_by_text("+$117.50",exact=True).wait_for()
     page.get_by_role("button",name="Journal",exact=True).click()
     page.get_by_role("button",name="+ Journal entry",exact=True).click()
-    page.locator('[name=review]').fill("QA review.")
+    page.locator('[name=review]').fill("QA review. <b id=qaMarkup>literal</b>")
     page.get_by_role("button",name="Save",exact=True).click()
-    page.get_by_text("QA review.",exact=True).wait_for()
+    page.get_by_text("QA review. <b id=qaMarkup>literal</b>",exact=True).wait_for()
+    assert page.locator("#qaMarkup").count()==0
     page.get_by_role("button",name="Import & sync",exact=True).click()
     csv=b'id,instrument,side,quantity,entry_time,exit_time,gross_pnl,fees\nx,MES,long,1,2026-12-21T09:30:00-05:00,2026-12-21T09:35:00-05:00,40.00,1.00\n'
     page.locator('#csvFile').set_input_files({"name":"qa.csv","mimeType":"text/csv","buffer":csv})

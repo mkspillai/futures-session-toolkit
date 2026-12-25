@@ -62,3 +62,7 @@ Source: `core.js` (pure model and CSV helpers), `analytics.js` (closed-trade ave
 Integer-cent aggregates are exact, including totals outside JavaScript’s safe integer range (returned as BigInt by analytics helpers). Averages, ratios and chart coordinates are approximate numeric displays; the stored JSON/CSV format is unchanged. The diary runs locally and does not track live equity or certify prop-firm compliance.
 
 This is an early alpha, not an audited financial recordkeeping system. Use reconciled broker statements as your source of truth.
+
+## Security checks
+
+The standalone build embeds exact SHA-256 hashes for the three script blocks and does not allow arbitrary inline scripts or network connections. Inline styles remain allowed for layout and charts. Regenerate the HTML after changing the scripts, and run `python3 test-security.py` from the diary directory. The browser smoke test checks that unapproved scripts, event handlers and connections are blocked while normal journal operations work. See the [security policy](../../SECURITY.md) for reporting and privacy limitations.
