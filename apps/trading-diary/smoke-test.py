@@ -82,6 +82,23 @@ with sync_playwright() as p:
     page.get_by_role("cell",name="short",exact=True).first.wait_for()
     page.set_viewport_size({"width":390,"height":844})
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    # EOD touch can recover within the same day; a later daily close can breach.
+    page.evaluate("""() => {
+        state=C.blank();
+        const a=C.account({id:'eod',name:'EOD QA',type:'Evaluation',starting:100000,drawdown:10000,mode:'eod'});
+        state.accounts=[a];
+        const trade=(id,day,minute,gross)=>C.trade({id,accountId:a.id,instrument:'MNQ',side:'long',quantity:1,entry:day+'T14:00:00Z',exit:day+'T14:'+minute+':00Z',gross,fees:0},state.accounts);
+        state.trades=[trade('1','2026-12-21','01',-10000),trade('2','2026-12-21','02',15000)];
+        view='accounts';render();
+    }""")
+    page.get_by_text("Recorded intraday threshold touch",exact=True).wait_for()
+    page.get_by_text("Estimated next-day floor (latest day provisional) $950.00",exact=True).wait_for()
+    page.evaluate("""() => {
+        const base=state.trades[0];
+        state.trades.push({...base,id:'3',entry:'2026-12-22T14:00:00.000Z',exit:'2026-12-22T14:01:00.000Z',gross:-10000});
+        render();
+    }""")
+    page.get_by_text("Provisional closing breach",exact=True).wait_for()
     # Generate a valid synthetic worst-case history in the isolated browser (no storage writes).
     page.set_viewport_size({"width":1440,"height":1000})
     page.evaluate("""() => {

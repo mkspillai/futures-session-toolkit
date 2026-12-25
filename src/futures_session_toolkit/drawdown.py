@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Iterable
 from .risk import decimal
+from ._decimal_math import add, sub
 
 
 @dataclass(frozen=True)
@@ -18,8 +19,10 @@ class DrawdownRule:
         lock = decimal(self.lock_at) if self.lock_at is not None else None
         if start <= 0 or distance <= 0:
             raise ValueError("starting_balance and trailing_distance must be positive")
-        if lock is not None and lock < start - distance:
+        if lock is not None and lock < sub(start, distance):
             raise ValueError("lock_at cannot be below the initial floor")
+        if type(self.breach_on_touch) is not bool:
+            raise ValueError("breach_on_touch must be boolean")
         object.__setattr__(self, "starting_balance", start)
         object.__setattr__(self, "trailing_distance", distance)
         object.__setattr__(self, "lock_at", lock)
@@ -44,7 +47,7 @@ def replay_eod(rule: DrawdownRule, daily_pnl: Iterable[tuple[date, object]]) -> 
     included in P&L, payouts, consistency rules, or exchange calendars.
     """
     balance = peak = rule.starting_balance
-    floor = balance - rule.trailing_distance
+    floor = sub(balance, rule.trailing_distance)
     previous = None
     result = []
     for day, raw_pnl in daily_pnl:
@@ -52,16 +55,16 @@ def replay_eod(rule: DrawdownRule, daily_pnl: Iterable[tuple[date, object]]) -> 
             raise ValueError("days must be unique and strictly increasing")
         previous = day
         pnl = decimal(raw_pnl)
-        balance += pnl
+        balance = add(balance, pnl)
         breached = balance <= floor if rule.breach_on_touch else balance < floor
         before = floor
         if not breached:
             peak = max(peak, balance)
-            candidate = peak - rule.trailing_distance
+            candidate = sub(peak, rule.trailing_distance)
             if rule.lock_at is not None:
                 candidate = min(candidate, rule.lock_at)
             floor = max(floor, candidate)
-        result.append(ReplayRow(day, pnl, balance, before, floor, balance - floor, breached))
+        result.append(ReplayRow(day, pnl, balance, before, floor, sub(balance, floor), breached))
         if breached:
             break
     return result

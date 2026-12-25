@@ -12,6 +12,7 @@ from typing import Callable, Iterable
 
 from .journal import JournalStats, summarize_pnl
 from .risk import Contract, decimal
+from ._decimal_math import add, sub, mul, ticks_exact
 from .sessions import Bar, _ordered
 
 
@@ -147,8 +148,8 @@ Strategy = Callable[[Context], Instruction]
 
 def _prices(bar: Bar, tick: Decimal) -> tuple[Decimal, Decimal, Decimal, Decimal]:
     prices = tuple(decimal(value) for value in (bar.open, bar.high, bar.low, bar.close))
-    if any(price % tick != 0 for price in prices):
-        raise ValueError("all input OHLC prices must align to contract tick_size")
+    for price in prices:
+        ticks_exact(price, tick)
     return prices
 
 
@@ -160,8 +161,8 @@ def run_backtest(bars: Iterable[Bar], strategy: Strategy, config: BacktestConfig
     """
     tick = config.contract.tick_size
     tick_value = config.contract.tick_value
-    slip = tick * config.slippage_ticks
-    side_fee = config.round_trip_fee / 2
+    slip = mul(tick, config.slippage_ticks)
+    side_fee = mul(config.round_trip_fee, Decimal("0.5"))
     cash = config.starting_balance
     position = None
     pending: Instruction = None
@@ -176,30 +177,28 @@ def run_backtest(bars: Iterable[Bar], strategy: Strategy, config: BacktestConfig
     def gross_at(price: Decimal) -> Decimal:
         if position is None:
             return Decimal(0)
-        return (
-            (price - position.entry_price) / tick
-            * tick_value * position.contracts * position.side.sign
-        )
+        ticks = ticks_exact(sub(price, position.entry_price), tick)
+        return mul(tick_value, ticks * position.contracts * position.side.sign)
 
     def close_position(timestamp: datetime, price: Decimal, reason: ExitReason):
         nonlocal cash, position
         assert position is not None
         gross = gross_at(price)
-        exit_fee = side_fee * position.contracts
-        fees = position.entry_fee + exit_fee
-        cash += gross - exit_fee
+        exit_fee = mul(side_fee, position.contracts)
+        fees = add(position.entry_fee, exit_fee)
+        cash = add(cash, sub(gross, exit_fee))
         trades.append(Trade(
             position.side, position.contracts, position.entry_time, timestamp,
-            position.entry_price, price, reason, gross, fees, gross - fees,
+            position.entry_price, price, reason, gross, fees, sub(gross, fees),
         ))
         position = None
 
     def mark(bar: Bar, close: Decimal) -> EquityPoint:
         nonlocal peak, max_drawdown
         unrealized = gross_at(close)
-        equity = cash + unrealized
+        equity = add(cash, unrealized)
         peak = max(peak, equity)
-        max_drawdown = max(max_drawdown, peak - equity)
+        max_drawdown = max(max_drawdown, sub(peak, equity))
         return EquityPoint(bar.timestamp, cash, equity, unrealized, position.contracts if position else 0)
 
     for index, bar in enumerate(_ordered(bars)):
@@ -209,7 +208,7 @@ def run_backtest(bars: Iterable[Bar], strategy: Strategy, config: BacktestConfig
         # Execute market instructions before checking the new bar's brackets.
         if isinstance(pending, Exit):
             if position is not None:
-                close_position(bar.timestamp, opening - slip * position.side.sign, ExitReason.SIGNAL)
+                close_position(bar.timestamp, sub(opening, mul(slip, position.side.sign)), ExitReason.SIGNAL)
             else:
                 ignored += 1
         elif isinstance(pending, Entry):
@@ -217,13 +216,13 @@ def run_backtest(bars: Iterable[Bar], strategy: Strategy, config: BacktestConfig
                 ignored += 1
             else:
                 sign = pending.side.sign
-                fill = opening + sign * slip
-                fee = side_fee * pending.contracts
-                cash -= fee
+                fill = add(opening, mul(slip, sign))
+                fee = mul(side_fee, pending.contracts)
+                cash = sub(cash, fee)
                 position = Position(
                     pending.side, pending.contracts, bar.timestamp, fill, fee,
-                    fill - sign * tick * pending.stop_ticks if pending.stop_ticks else None,
-                    fill + sign * tick * pending.target_ticks if pending.target_ticks else None,
+                    sub(fill, mul(tick, sign * pending.stop_ticks)) if pending.stop_ticks else None,
+                    add(fill, mul(tick, sign * pending.target_ticks)) if pending.target_ticks else None,
                 )
         pending = None
 
@@ -235,7 +234,7 @@ def run_backtest(bars: Iterable[Bar], strategy: Strategy, config: BacktestConfig
             gap_stop = stop is not None and (opening <= stop if sign == 1 else opening >= stop)
             gap_target = target is not None and (opening >= target if sign == 1 else opening <= target)
             if gap_stop:
-                close_position(bar.timestamp, opening - slip * sign, ExitReason.STOP)
+                close_position(bar.timestamp, sub(opening, mul(slip, sign)), ExitReason.STOP)
             elif gap_target:
                 assert target is not None
                 close_position(bar.timestamp, target, ExitReason.TARGET)
@@ -244,7 +243,7 @@ def run_backtest(bars: Iterable[Bar], strategy: Strategy, config: BacktestConfig
                 hit_target = target is not None and (high >= target if sign == 1 else low <= target)
                 if hit_stop and (not hit_target or config.collision_policy == CollisionPolicy.STOP_FIRST):
                     assert stop is not None
-                    close_position(bar.timestamp, stop - slip * sign, ExitReason.STOP)
+                    close_position(bar.timestamp, sub(stop, mul(slip, sign)), ExitReason.STOP)
                 elif hit_target:
                     assert target is not None
                     close_position(bar.timestamp, target, ExitReason.TARGET)
@@ -263,7 +262,7 @@ def run_backtest(bars: Iterable[Bar], strategy: Strategy, config: BacktestConfig
     unfilled = pending is not None
     if config.liquidate_at_end and position is not None:
         assert last_bar is not None and last_close is not None
-        close_position(last_bar.timestamp, last_close - slip * position.side.sign, ExitReason.END_OF_DATA)
+        close_position(last_bar.timestamp, sub(last_close, mul(slip, position.side.sign)), ExitReason.END_OF_DATA)
         # Replace the final mark with post-liquidation cash. Realized exit
         # costs are included; prior intrabar paths are still unknown.
         curve[-1] = mark(last_bar, last_close)
@@ -272,7 +271,7 @@ def run_backtest(bars: Iterable[Bar], strategy: Strategy, config: BacktestConfig
         max_drawdown = Decimal(0)
         for point in curve:
             peak = max(peak, point.equity)
-            max_drawdown = max(max_drawdown, peak - point.equity)
+            max_drawdown = max(max_drawdown, sub(peak, point.equity))
 
     return BacktestResult(
         tuple(trades), tuple(curve), summarize_pnl(trade.net_pnl for trade in trades),
