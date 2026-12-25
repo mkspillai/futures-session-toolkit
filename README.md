@@ -30,6 +30,7 @@ python -m unittest discover -s tests -v
 | Module | Functionality |
 | --- | --- |
 | Sessions | ET trading-day rollover, session classification, OHLCV summaries |
+| Data quality | Read-only UTC timestamp diagnostics for duplicates, order, gaps and cadence |
 | VWAP | Cumulative HLC3 × volume estimates, optional session or trading-day reset |
 | Risk arithmetic | User-supplied contract tick metadata, estimated transaction costs and integer sizing |
 | Drawdown | Replay a configurable end-of-day trailing floor against net daily P&L |
@@ -102,6 +103,37 @@ print(list(running_vwap(bars, reset="session")))
 spec = Contract(tick_size="0.25", tick_value="0.50")
 print(estimate_risk(spec, entry="100", stop="98", contracts=2, round_trip_fee="1.20"))
 ```
+
+### Inspecting bar cadence
+
+Call the read-only diagnostic before aggregation or backtesting if you want to
+inspect malformed or irregular input rather than stop at the first ordering error.
+
+```python
+from datetime import timedelta
+from futures_session_toolkit import diagnose_intervals
+
+report = diagnose_intervals(bars, timedelta(minutes=1))
+for finding in report.findings:
+    print(finding.kind.value, finding.index, finding.elapsed, finding.potential_missing_bars)
+```
+
+The helper accepts any iterable of `Bar` objects and does not sort, mutate, or
+fill the data. It returns immutable findings with zero-based input indices and
+UTC timestamps. Duplicate timestamps are compared to their first occurrence,
+including non-adjacent duplicates and equivalent timezone offsets. Adjacent
+equal or reversed instants are also reported as non-increasing.
+
+For positive adjacent steps, a gap means a duration longer than the supplied
+interval; an irregular step means the duration is not a whole multiple of that
+interval. A long off-cadence step is reported as both. A gap that is an exact
+multiple has a potential missing-bar count (multiple minus one); otherwise
+the count is unknown (`None`). Counts assume continuous sampling, **not**
+confirmed missing market observations. A weekend or deliberate market closure
+can produce the same finding as absent data. No exchange calendar, opening or
+closing boundary, or expected range is inferred; compare findings against an
+independent instrument calendar, and inspect input order before using gap counts.
+Daylight-saving folds are compared by UTC instants, not local wall-clock time.
 
 ## Methodology and limitations
 
