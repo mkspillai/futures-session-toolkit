@@ -25,7 +25,7 @@ jobs:
           cd apps/trading-diary
           python3 build.py
           git diff --exit-code -- index.html
-          node --test test-core.cjs
+          node --test test-core.cjs test-analytics.cjs
       - name: Prepare public static app
         run: |
           mkdir -p public

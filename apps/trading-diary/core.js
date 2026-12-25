@@ -23,8 +23,10 @@
     return new Date(s).toISOString();
   };
   const date = (v) => { const s=str(v); if(!/^\d{4}-\d\d-\d\d$/.test(s)||!Number.isFinite(Date.parse(s))||new Date(s).toISOString().slice(0,10)!==s) fail('Invalid diary date.');return s; };
+  const dayFormats=new Map();
   function day(t, tz='America/New_York') {
-    const p=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(t));
+    let fmt=dayFormats.get(tz);if(!fmt){fmt=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'});if(dayFormats.size>=64)dayFormats.clear();dayFormats.set(tz,fmt);}
+    const p=fmt.formatToParts(new Date(t));
     const a=Object.fromEntries(p.map(x=>[x.type,x.value])); return a.year+'-'+a.month+'-'+a.day;
   }
   function account(raw) {
@@ -76,32 +78,36 @@
   }
   const net = t => t.gross-t.fees;
   const ordered = trades => [...trades].sort((a,b)=>a.exit.localeCompare(b.exit)||a.id.localeCompare(b.id));
+  // Keep every aggregate exact. Return numbers in the safe range for API compatibility;
+  // larger derived totals remain BigInt. Persisted amounts are still integer numbers.
+  const exact = n => n >= BigInt(Number.MIN_SAFE_INTEGER) && n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : n;
+  const maxInt = (a,b) => a>b?a:b;
   function metrics(trades) {
-    let pnl=0,gross=0,fees=0,win=0,loss=0,flat=0,profits=0,losses=0,peak=0,dd=0;
+    let pnl=0n,gross=0n,fees=0n,win=0,loss=0,flat=0,profits=0n,losses=0n,peak=0n,dd=0n;
     const curve=[{label:'Start',value:0}];
     for(const t of ordered(trades)){
-      const n=net(t);pnl+=n;gross+=t.gross;fees+=t.fees;
-      if(n>0){win++;profits+=n;}else if(n<0){loss++;losses-=n;}else flat++;
-      peak=Math.max(peak,pnl);dd=Math.max(dd,peak-pnl);curve.push({label:t.exit,value:pnl});
+      const n=BigInt(net(t));pnl+=n;gross+=BigInt(t.gross);fees+=BigInt(t.fees);
+      if(n>0n){win++;profits+=n;}else if(n<0n){loss++;losses-=n;}else flat++;
+      peak=maxInt(peak,pnl);dd=maxInt(dd,peak-pnl);curve.push({label:t.exit,value:exact(pnl)});
     }
-    return {pnl,gross,fees,win,loss,flat,count:trades.length,winRate:trades.length?win/trades.length:null,pf:losses?profits/losses:profits?Infinity:null,expectancy:trades.length?pnl/trades.length:null,dd,curve};
+    return {pnl:exact(pnl),gross:exact(gross),fees:exact(fees),win,loss,flat,count:trades.length,winRate:trades.length?win/trades.length:null,pf:losses?Number(profits)/Number(losses):profits?Infinity:null,expectancy:trades.length?Number(pnl)/trades.length:null,dd:exact(dd),curve};
   }
   function group(trades,key) {
-    const map=new Map();for(const t of trades){const k=key(t);const x=map.get(k)||{label:k,pnl:0,count:0};x.pnl+=net(t);x.count++;map.set(k,x);}
-    return [...map.values()];
+    const map=new Map();for(const t of trades){const k=key(t);const x=map.get(k)||{label:k,pnl:0n,count:0};x.pnl+=BigInt(net(t));x.count++;map.set(k,x);}
+    return [...map.values()].map(x=>({...x,pnl:exact(x.pnl)}));
   }
   function rules(a,trades,tz) {
     const rows=ordered(trades.filter(t=>t.accountId===a.id));
-    let balance=a.starting,high=a.starting,floor=a.starting-a.drawdown,breach=null,current='';
+    const starting=BigInt(a.starting),drawdown=BigInt(a.drawdown),target=BigInt(a.target);
+    let balance=starting,high=starting,floor=starting-drawdown,breach=null,current='';
     for(const t of rows){
       const d=day(t.exit,tz);
-      if(current&&d!==current&&a.mode==='eod'){high=Math.max(high,balance);floor=high-a.drawdown;}
-      current=d;balance+=net(t);
-      if(a.drawdown&&balance<=floor&&!breach)breach=t.exit;
+      if(current&&d!==current&&a.mode==='eod'){high=maxInt(high,balance);floor=high-drawdown;}
+      current=d;balance+=BigInt(net(t));
+      if(drawdown&&balance<=floor&&!breach)breach=t.exit;
     }
-    // Same-day floor remains in force until the next trading date. No live marks.
-    const nextFloor=a.mode==='eod'?Math.max(high,balance)-a.drawdown:floor;
-    return {balance,pnl:balance-a.starting,floor:a.drawdown?floor:null,nextFloor:a.drawdown?nextFloor:null,room:a.drawdown?balance-floor:null,breach,progress:a.target?Math.max(0,Math.min(1,(balance-a.starting)/a.target)):null,targetMet:a.target>0&&balance-a.starting>=a.target};
+    const nextFloor=a.mode==='eod'?maxInt(high,balance)-drawdown:floor, pnl=balance-starting;
+    return {balance:exact(balance),pnl:exact(pnl),floor:drawdown?exact(floor):null,nextFloor:drawdown?exact(nextFloor):null,room:drawdown?exact(balance-floor):null,breach,progress:target?Math.max(0,Math.min(1,Number(pnl)/Number(target))):null,targetMet:target>0n&&pnl>=target,remaining:target?exact(maxInt(0n,target-pnl)):null};
   }
   function parseCSV(input) {
     const s=String(input).replace(/^\uFEFF/,'');if(s.length>10000000)fail('CSV exceeds 10 MB.');

@@ -36,8 +36,10 @@
     return new Date(s).toISOString();
   };
   const date = (v) => { const s=str(v); if(!/^\d{4}-\d\d-\d\d$/.test(s)||!Number.isFinite(Date.parse(s))||new Date(s).toISOString().slice(0,10)!==s) fail('Invalid diary date.');return s; };
+  const dayFormats=new Map();
   function day(t, tz='America/New_York') {
-    const p=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(t));
+    let fmt=dayFormats.get(tz);if(!fmt){fmt=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'});if(dayFormats.size>=64)dayFormats.clear();dayFormats.set(tz,fmt);}
+    const p=fmt.formatToParts(new Date(t));
     const a=Object.fromEntries(p.map(x=>[x.type,x.value])); return a.year+'-'+a.month+'-'+a.day;
   }
   function account(raw) {
@@ -89,32 +91,36 @@
   }
   const net = t => t.gross-t.fees;
   const ordered = trades => [...trades].sort((a,b)=>a.exit.localeCompare(b.exit)||a.id.localeCompare(b.id));
+  // Keep every aggregate exact. Return numbers in the safe range for API compatibility;
+  // larger derived totals remain BigInt. Persisted amounts are still integer numbers.
+  const exact = n => n >= BigInt(Number.MIN_SAFE_INTEGER) && n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : n;
+  const maxInt = (a,b) => a>b?a:b;
   function metrics(trades) {
-    let pnl=0,gross=0,fees=0,win=0,loss=0,flat=0,profits=0,losses=0,peak=0,dd=0;
+    let pnl=0n,gross=0n,fees=0n,win=0,loss=0,flat=0,profits=0n,losses=0n,peak=0n,dd=0n;
     const curve=[{label:'Start',value:0}];
     for(const t of ordered(trades)){
-      const n=net(t);pnl+=n;gross+=t.gross;fees+=t.fees;
-      if(n>0){win++;profits+=n;}else if(n<0){loss++;losses-=n;}else flat++;
-      peak=Math.max(peak,pnl);dd=Math.max(dd,peak-pnl);curve.push({label:t.exit,value:pnl});
+      const n=BigInt(net(t));pnl+=n;gross+=BigInt(t.gross);fees+=BigInt(t.fees);
+      if(n>0n){win++;profits+=n;}else if(n<0n){loss++;losses-=n;}else flat++;
+      peak=maxInt(peak,pnl);dd=maxInt(dd,peak-pnl);curve.push({label:t.exit,value:exact(pnl)});
     }
-    return {pnl,gross,fees,win,loss,flat,count:trades.length,winRate:trades.length?win/trades.length:null,pf:losses?profits/losses:profits?Infinity:null,expectancy:trades.length?pnl/trades.length:null,dd,curve};
+    return {pnl:exact(pnl),gross:exact(gross),fees:exact(fees),win,loss,flat,count:trades.length,winRate:trades.length?win/trades.length:null,pf:losses?Number(profits)/Number(losses):profits?Infinity:null,expectancy:trades.length?Number(pnl)/trades.length:null,dd:exact(dd),curve};
   }
   function group(trades,key) {
-    const map=new Map();for(const t of trades){const k=key(t);const x=map.get(k)||{label:k,pnl:0,count:0};x.pnl+=net(t);x.count++;map.set(k,x);}
-    return [...map.values()];
+    const map=new Map();for(const t of trades){const k=key(t);const x=map.get(k)||{label:k,pnl:0n,count:0};x.pnl+=BigInt(net(t));x.count++;map.set(k,x);}
+    return [...map.values()].map(x=>({...x,pnl:exact(x.pnl)}));
   }
   function rules(a,trades,tz) {
     const rows=ordered(trades.filter(t=>t.accountId===a.id));
-    let balance=a.starting,high=a.starting,floor=a.starting-a.drawdown,breach=null,current='';
+    const starting=BigInt(a.starting),drawdown=BigInt(a.drawdown),target=BigInt(a.target);
+    let balance=starting,high=starting,floor=starting-drawdown,breach=null,current='';
     for(const t of rows){
       const d=day(t.exit,tz);
-      if(current&&d!==current&&a.mode==='eod'){high=Math.max(high,balance);floor=high-a.drawdown;}
-      current=d;balance+=net(t);
-      if(a.drawdown&&balance<=floor&&!breach)breach=t.exit;
+      if(current&&d!==current&&a.mode==='eod'){high=maxInt(high,balance);floor=high-drawdown;}
+      current=d;balance+=BigInt(net(t));
+      if(drawdown&&balance<=floor&&!breach)breach=t.exit;
     }
-    // Same-day floor remains in force until the next trading date. No live marks.
-    const nextFloor=a.mode==='eod'?Math.max(high,balance)-a.drawdown:floor;
-    return {balance,pnl:balance-a.starting,floor:a.drawdown?floor:null,nextFloor:a.drawdown?nextFloor:null,room:a.drawdown?balance-floor:null,breach,progress:a.target?Math.max(0,Math.min(1,(balance-a.starting)/a.target)):null,targetMet:a.target>0&&balance-a.starting>=a.target};
+    const nextFloor=a.mode==='eod'?maxInt(high,balance)-drawdown:floor, pnl=balance-starting;
+    return {balance:exact(balance),pnl:exact(pnl),floor:drawdown?exact(floor):null,nextFloor:drawdown?exact(nextFloor):null,room:drawdown?exact(balance-floor):null,breach,progress:target?Math.max(0,Math.min(1,Number(pnl)/Number(target))):null,targetMet:target>0n&&pnl>=target,remaining:target?exact(maxInt(0n,target-pnl)):null};
   }
   function parseCSV(input) {
     const s=String(input).replace(/^\uFEFF/,'');if(s.length>10000000)fail('CSV exceeds 10 MB.');
@@ -177,10 +183,155 @@
 })(globalThis);
 
 </script>
+<script id="analytics">
+/* MIT — advanced closed-trade analytics; amounts in integer cents except averages. */
+(function (root) {
+  "use strict";
+  const MAX_CENTS = 1e11;
+  const ISO_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|([+-])(\d{2}):(\d{2}))$/;
+  const fail = (message) => { throw new Error(message); };
+  const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+  function parseTimestamp(value, label) {
+    if (typeof value !== "string") {
+      fail(label + " must be an ISO timestamp string with timezone.");
+    }
+    const match = ISO_RE.exec(value);
+    if (!match) {
+      fail(label + " needs an ISO timestamp with timezone (e.g. 2026-12-21T09:35:00-05:00).");
+    }
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = match[6] === undefined ? 0 : Number(match[6]);
+    if (month < 1 || month > 12) fail(label + " has an invalid date.");
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const maxDay = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+    if (day < 1 || day > maxDay) fail(label + " has an invalid date.");
+    if (hour > 23 || minute > 59 || second > 59) fail(label + " has an invalid time.");
+    if (match[9] !== undefined) {
+      const offsetHour = Number(match[10]);
+      const offsetMinute = Number(match[11]);
+      if (offsetHour > 23 || offsetMinute > 59) fail(label + " has an invalid timezone offset.");
+    }
+    const ms = Date.parse(value);
+    if (!Number.isFinite(ms)) fail(label + " could not be parsed as a valid timestamp.");
+    return ms;
+  }
+
+  function validateCents(value, label, allowNegative) {
+    if (!Number.isSafeInteger(value) || Math.abs(value) > MAX_CENTS) {
+      fail(label + " must be integer cents within supported range.");
+    }
+    if (!allowNegative && value < 0) {
+      fail(label + " cannot be negative.");
+    }
+    return value;
+  }
+
+  function normalizeTrade(trade) {
+    if (!trade || typeof trade !== "object") fail("Each trade must be an object.");
+    if (typeof trade.id !== "string" || !trade.id.trim()) {
+      fail("Trade id must be a non-empty string.");
+    }
+    const gross = validateCents(trade.gross, "Gross P&L", true);
+    const fees = validateCents(trade.fees, "Fees", false);
+    const net = gross - fees;
+    if (!Number.isSafeInteger(net)) fail("Net P&L exceeds safe integer range.");
+    const entryMs = parseTimestamp(trade.entry, "Entry time");
+    const exitMs = parseTimestamp(trade.exit, "Exit time");
+    if (exitMs < entryMs) fail("Exit time cannot be before entry time.");
+    return { id: trade.id, net, exitMs, durationMs: exitMs - entryMs };
+  }
+
+  function requireTrades(trades) {
+    if (!trades || typeof trades === "string" || typeof trades[Symbol.iterator] !== "function") {
+      fail("Trades must be an iterable collection.");
+    }
+    return [...trades];
+  }
+
+  function summarizeNormalized(rows) {
+    const ordered = [...rows].sort((a, b) => (a.exitMs - b.exitMs) || compareText(a.id, b.id));
+    let wins = 0, losses = 0, profit = 0n, loss = 0n;
+    let best = null, worst = null;
+    let winStreak = 0, lossStreak = 0, maxWinStreak = 0, maxLossStreak = 0;
+    let duration = 0n;
+    for (const row of ordered) {
+      duration += BigInt(row.durationMs);
+      if (row.net > 0) {
+        wins++;
+        profit += BigInt(row.net);
+        best = best === null ? row.net : Math.max(best, row.net);
+        winStreak++;
+        lossStreak = 0;
+      } else if (row.net < 0) {
+        losses++;
+        loss += BigInt(row.net);
+        worst = worst === null ? row.net : Math.min(worst, row.net);
+        lossStreak++;
+        winStreak = 0;
+      } else {
+        winStreak = 0;
+        lossStreak = 0;
+      }
+      maxWinStreak = Math.max(maxWinStreak, winStreak);
+      maxLossStreak = Math.max(maxLossStreak, lossStreak);
+    }
+    const count = ordered.length;
+    const averageWinner = wins ? Number(profit) / wins : null;
+    const averageLoser = losses ? Number(loss) / losses : null;
+    return {
+      count,
+      wins,
+      losses,
+      averageWinner,
+      averageLoser,
+      largestWinner: best,
+      largestLoser: worst,
+      maxWinStreak,
+      maxLossStreak,
+      averageDurationMs: count ? Number(duration) / count : null,
+      payoffRatio: wins && losses ? averageWinner / (-averageLoser) : null,
+    };
+  }
+
+  function summarize(trades) {
+    return summarizeNormalized(requireTrades(trades).map(normalizeTrade));
+  }
+
+  function breakdown(trades, key) {
+    if (typeof key !== "function") fail("Breakdown key must be a function.");
+    const groups = new Map();
+    for (const trade of requireTrades(trades)) {
+      const normalized = normalizeTrade(trade);
+      const label = key(trade);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(normalized);
+    }
+    return [...groups.entries()]
+      .sort(([a], [b]) => compareText(String(a), String(b)))
+      .map(([label, rows]) => {
+        const sum = rows.reduce((total, row) => total + BigInt(row.net), 0n);
+        const netPnl = sum >= BigInt(Number.MIN_SAFE_INTEGER) && sum <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(sum) : sum;
+        return { label, netPnl, ...summarizeNormalized(rows) };
+      });
+  }
+
+  const api = { summarize, breakdown };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.DiaryAnalytics = api;
+})(globalThis);
+
+</script>
 <script id="ui">
 "use strict";
-const C=DiaryCore,$=s=>document.querySelector(s),e=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
-const usd=n=>n===null||n===undefined?'—':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(n/100);
+const C=DiaryCore,A=DiaryAnalytics,$=s=>document.querySelector(s),e=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
+const currency=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}),whole=new Intl.NumberFormat('en-US',{maximumFractionDigits:0});
+const usd=n=>{if(n===null||n===undefined)return '—';if(typeof n==='bigint'||Number.isSafeInteger(n)){const b=BigInt(n),abs=b<0n?-b:b;return (b<0n?'-$':'$')+whole.format(abs/100n)+'.'+String(abs%100n).padStart(2,'0');}return currency.format(n/100);};
+const fmtDuration=ms=>{if(ms===null||ms===undefined)return '—';const s=Math.round(ms/1000);if(s<60)return s+'s';const m=Math.floor(s/60),h=Math.floor(m/60),d=Math.floor(h/24);if(d)return h%24?d+'d '+(h%24)+'h':d+'d';if(h)return m%60?h+'h '+(m%60)+'m':h+'h';return s%60?m+'m '+(s%60)+'s':m+'m';};
 const signed=n=>n>0?'+'+usd(n):usd(n),tone=n=>n>0?'positive':n<0?'negative':'',pct=n=>n===null?'—':(n*100).toFixed(1)+'%';
 const KEY='open-trading-diary.v1';let state=C.blank(),storageError='',view='dashboard',accountFilter='all',from='',to='',preview=null,pendingAccount='',importFile='',search='',timer,resizeObserver;
 try{const raw=localStorage.getItem(KEY);if(raw)state=C.validate(JSON.parse(raw));}catch(err){storageError='Saved data could not be read. It has not been overwritten. Export a backup before making changes if possible.';}
@@ -197,22 +348,24 @@ function filters(){return '<div class="filters"><label>Account <select id="accou
 function empty(title,desc,button=''){return '<div class="empty"><h3>'+title+'</h3><p>'+desc+'</p>'+button+'</div>';}
 function metric(name,value,detail,cls=''){return '<div class="card metric"><div class="name">'+name+'</div><div class="value '+cls+'">'+value+'</div><small>'+detail+'</small></div>';}
 function rows(ts,controls=false){if(!ts.length)return empty('No trades yet','Record a closed trade or import your history.',btn('Add trade','add-trade',true));return '<div class="table-wrap"><table><thead><tr><th>Closed</th><th>Instrument</th><th>Account</th><th>Side / qty</th><th>Setup</th><th class="numeric">Fees</th><th class="numeric">Net P&amp;L</th>'+(controls?'<th>Actions</th>':'')+'</tr></thead><tbody>'+ts.map(t=>'<tr><td>'+e(dateTime(t.exit))+'</td><td><strong>'+e(t.instrument)+'</strong></td><td>'+e(accountName(t.accountId))+'</td><td>'+e(t.side)+' · '+t.quantity+'</td><td>'+e(t.setup||'—')+'</td><td class="numeric">'+usd(t.fees)+'</td><td class="numeric '+tone(C.net(t))+'">'+signed(C.net(t))+'</td>'+(controls?'<td><button class="btn quiet" data-edit-trade="'+e(t.id)+'">Edit</button> <button class="btn quiet danger" data-delete-trade="'+e(t.id)+'" aria-label="Delete trade">×</button></td>':'')+'</tr>').join('')+'</tbody></table></div>';}
-function bars(data){if(!data.length)return '<p class="empty">No breakdown for this period.</p>';const max=Math.max(1,...data.map(x=>Math.abs(x.pnl)));return data.slice(0,12).map(x=>'<div class="barrow"><span>'+e(x.label)+'</span><div class="track"><div class="fill '+(x.pnl<0?'loss-fill':'')+'" style="width:'+Math.abs(x.pnl)/max*100+'%"></div></div><span class="numeric '+tone(x.pnl)+'">'+signed(x.pnl)+'</span></div>').join('');}
+function bars(data){if(!data.length)return '<p class="empty">No breakdown for this period.</p>';const max=Math.max(1,...data.map(x=>Math.abs(Number(x.pnl))));return data.slice(0,12).map(x=>'<div class="barrow"><span>'+e(x.label)+'</span><div class="track"><div class="fill '+(x.pnl<0?'loss-fill':'')+'" style="width:'+Math.abs(Number(x.pnl))/max*100+'%"></div></div><span class="numeric '+tone(x.pnl)+'">'+signed(x.pnl)+'</span></div>').join('');}
+function sideBreakdown(data){if(!data.length)return '<p class="empty">No side breakdown for this period.</p>';return '<div class="table-wrap"><table><thead><tr><th>Side</th><th class="numeric">Trades</th><th class="numeric">W / L</th><th class="numeric">Payoff</th><th class="numeric">Avg hold</th><th class="numeric">Net P&amp;L</th></tr></thead><tbody>'+data.map(g=>'<tr><td><strong>'+e(g.label)+'</strong></td><td class="numeric">'+g.count+'</td><td class="numeric">'+g.wins+' / '+g.losses+'</td><td class="numeric">'+(g.payoffRatio===null?'—':g.payoffRatio.toFixed(2))+'</td><td class="numeric">'+e(fmtDuration(g.averageDurationMs))+'</td><td class="numeric '+tone(g.netPnl)+'">'+signed(g.netPnl)+'</td></tr>').join('')+'</tbody></table></div>';}
 function dashboard(){
- const t=filtered(),m=C.metrics(t),setup=C.group(t,x=>x.setup||'Uncategorized').sort((a,b)=>b.pnl-a.pnl),daily=C.group(t,x=>C.day(x.exit,state.timezone)).sort((a,b)=>a.label.localeCompare(b.label));
+ const t=filtered(),m=C.metrics(t),adv=A.summarize(t),sides=A.breakdown(t,x=>x.side),setup=C.group(t,x=>x.setup||'Uncategorized').sort((a,b)=>a.pnl>b.pnl?-1:a.pnl<b.pnl?1:0),daily=C.group(t,x=>C.day(x.exit,state.timezone)).sort((a,b)=>a.label.localeCompare(b.label));
  return heading('Performance overview','Review your closed trades and trading habits.',btn('Import CSV','go-import')+btn('+ New trade','add-trade',true))+filters()+
- '<div class="metrics">'+metric('Net P&L',signed(m.pnl),usd(m.fees)+' total fees',tone(m.pnl))+metric('Win rate',pct(m.winRate),m.win+' wins · '+m.loss+' losses · '+m.flat+' flat')+metric('Profit factor',m.pf===null?'—':m.pf===Infinity?'∞':m.pf.toFixed(2),'Net wins ÷ absolute net losses')+metric('Max drawdown',usd(m.dd),'Realized peak-to-trough',m.dd?'negative':'')+metric('Closed trades',m.count,'In selected period')+metric('Expectancy',usd(m.expectancy),'Average net P&L per trade',tone(m.expectancy))+metric('Gross P&L',signed(m.gross),'Before fees',tone(m.gross))+metric('Trading days',daily.length,'Calendar days with closes')+'</div>'+
+ '<div class="metrics">'+metric('Net P&L',signed(m.pnl),usd(m.fees)+' total fees',tone(m.pnl))+metric('Win rate',pct(m.winRate),m.win+' wins · '+m.loss+' losses · '+m.flat+' flat')+metric('Profit factor',m.pf===null?'—':m.pf===Infinity?'∞':m.pf.toFixed(2),'Net wins ÷ absolute net losses')+metric('Max drawdown',usd(m.dd),'Realized peak-to-trough',m.dd?'negative':'')+metric('Closed trades',m.count,'In selected period')+metric('Expectancy',usd(m.expectancy),'Average net P&L per trade',tone(m.expectancy))+metric('Gross P&L',signed(m.gross),'Before fees',tone(m.gross))+metric('Trading days',daily.length,'Calendar days with closes')+metric('Avg winner',usd(adv.averageWinner),'Largest '+usd(adv.largestWinner),adv.averageWinner?'positive':'')+metric('Avg loser',usd(adv.averageLoser),'Largest '+usd(adv.largestLoser),adv.averageLoser?'negative':'')+metric('Payoff ratio',adv.payoffRatio===null?'—':adv.payoffRatio.toFixed(2),'Avg winner ÷ |avg loser|')+metric('Max streaks',adv.maxWinStreak+'W / '+adv.maxLossStreak+'L','Avg hold '+e(fmtDuration(adv.averageDurationMs)))+'</div>'+
  '<div class="grid"><section class="card"><div class="heading"><div><h2>Cumulative net P&amp;L</h2><p>Closed trades · starts at zero for filtered period</p></div><strong class="'+tone(m.pnl)+'">'+signed(m.pnl)+'</strong></div>'+(t.length?'<canvas class="chart" id="equity" role="img" aria-label="Cumulative net P&L chart ending at '+e(usd(m.pnl))+'"></canvas>':empty('Your performance starts here','Add trades to see the equity curve.'))+'</section><section class="card"><div class="heading"><div><h2>By setup</h2><p>Net P&amp;L after fees</p></div></div>'+bars(setup)+'</section></div>'+
  '<div class="grid"><section class="card"><div class="heading"><h2>Most recent trading days</h2></div>'+bars(daily.slice(-8).reverse())+'</section><section class="card"><div class="heading"><h2>Account tracking</h2>'+btn('Accounts','go-accounts')+'</div>'+(state.accounts.length?state.accounts.filter(a=>accountFilter==='all'||a.id===accountFilter).map(a=>{const r=C.rules(a,state.trades,state.timezone);return '<div class="rule split"><div><strong>'+e(a.name)+'</strong><p class="small">'+e(a.type)+' · recorded balance</p></div><div class="numeric"><strong>'+usd(r.balance)+'</strong><p class="small '+tone(r.pnl)+'">'+signed(r.pnl)+'</p></div></div>';}).join(''):empty('Create your first account','Track funded, evaluation and personal accounts.',btn('Add account','add-account',true)))+'</section></div>'+
+ '<section class="card section"><div class="heading"><div><h2>By side</h2><p>Net P&amp;L, payoff ratio and average hold time after fees</p></div></div>'+sideBreakdown(sides)+'</section>'+
  '<section class="card"><div class="heading"><h2>Recent trades</h2>'+btn('View trades','go-trades')+'</div>'+rows(C.ordered(t).reverse().slice(0,6))+'</section>';
 }
 function trades(){let t=C.ordered(filtered()).reverse();const records=t.filter(t=>[t.instrument,t.setup,t.side,t.notes,accountName(t.accountId)].join(' ').toLowerCase().includes(search.toLowerCase()));return heading('Trades','Review, annotate and correct closed trades.',btn('Export selected account CSV','export-csv')+btn('+ New trade','add-trade',true))+filters()+'<section class="card"><div class="heading"><h2>'+records.length+' trades</h2><input id="search" placeholder="Search instruments, setups, notes…" value="'+e(search)+'" aria-label="Search trades" style="max-width:300px"></div>'+rows(records.slice(0,1000),true)+(records.length>1000?'<p class="spaced small">Showing the first 1,000; narrow your filters or export.</p>':'')+'</section>';}
 function journal(){const j=state.journal.filter(x=>(accountFilter==='all'||x.accountId===accountFilter)&&(!from||x.date>=from)&&(!to||x.date<=to)).sort((a,b)=>b.date.localeCompare(a.date));return heading('Trading journal','Reflect on process, discipline and execution.',btn('+ Journal entry','add-journal',true))+filters()+(j.length?j.map(x=>'<section class="card journal-card"><div class="split"><div><h2>'+e(x.date)+' · '+e(accountName(x.accountId))+'</h2><div class="row spaced"><span class="badge">'+e(x.mood)+'</span><span class="badge '+(x.discipline==='Yes'?'good':x.discipline==='No'?'bad':'')+'">Followed plan: '+e(x.discipline)+'</span></div></div><div class="row"><button class="btn" data-edit-note="'+e(x.id)+'">Edit</button><button class="btn danger" data-delete-note="'+e(x.id)+'">Delete</button></div></div><div class="spaced"><h3>Plan</h3><p class="note">'+e(x.plan||'—')+'</p><h3>Review</h3><p class="note">'+e(x.review||'—')+'</p></div></section>').join(''):'<section class="card">'+empty('No journal entries','Capture your plan, mindset and lessons learned.',btn('Write first entry','add-journal',true))+'</section>');}
-function accounts(){return heading('Accounts','Separate your evaluation, funded and personal records.',btn('+ Add account','add-account',true))+'<div class="banner warning">Rule estimates use only recorded closed trades. No live equity, undisclosed firm rules, payouts or deposits are tracked. Verify all limits with your provider.</div><div class="account-grid">'+(state.accounts.length?state.accounts.map(a=>{const r=C.rules(a,state.trades,state.timezone);return '<section class="card"><div class="split"><div><h2>'+e(a.name)+'</h2><p class="small">'+e(a.provider||'Manual account')+'</p></div><span class="badge">'+e(a.type)+'</span></div><div><p class="small">Estimated balance</p><div class="account-value">'+usd(r.balance)+'</div><strong class="'+tone(r.pnl)+'">'+signed(r.pnl)+'</strong><p class="small">Starting balance '+usd(a.starting)+'</p></div>'+(a.target?'<div class="rule"><div class="split small"><strong>Profit target</strong><span>'+usd(a.target)+'</span></div><div class="progress"><i style="width:'+r.progress*100+'%"></i></div><p class="small">'+(r.targetMet?'Target met on recorded P&L':usd(Math.max(0,a.target-r.pnl))+' remaining')+'</p></div>':'')+(a.drawdown?'<div class="rule"><div class="split"><strong>Drawdown room</strong><strong class="'+tone(r.room)+'">'+usd(r.room)+'</strong></div><p class="small">'+(a.mode==='eod'?'End-of-day trailing (recorded calendar day)':'Static')+' · last recorded-day floor '+usd(r.floor)+'</p>'+(a.mode==='eod'?'<p class="small">Estimated next-day floor '+usd(r.nextFloor)+'</p>':'')+(r.breach?'<span class="badge bad spaced">Recorded threshold touch</span>':'<span class="badge good spaced">No recorded threshold touch</span>')+'</div>':'')+'<div class="row rule"><button class="btn" data-edit-account="'+e(a.id)+'">Edit account</button><button class="btn danger quiet" data-delete-account="'+e(a.id)+'">Delete</button></div></section>';}).join(''):'<section class="card">'+empty('No accounts yet','Create one before adding trades.',btn('Add account','add-account',true))+'</section>')+'</div>';}
+function accounts(){return heading('Accounts','Separate your evaluation, funded and personal records.',btn('+ Add account','add-account',true))+'<div class="banner warning">Rule estimates use only recorded closed trades. No live equity, undisclosed firm rules, payouts or deposits are tracked. Verify all limits with your provider.</div><div class="account-grid">'+(state.accounts.length?state.accounts.map(a=>{const r=C.rules(a,state.trades,state.timezone);return '<section class="card"><div class="split"><div><h2>'+e(a.name)+'</h2><p class="small">'+e(a.provider||'Manual account')+'</p></div><span class="badge">'+e(a.type)+'</span></div><div><p class="small">Estimated balance</p><div class="account-value">'+usd(r.balance)+'</div><strong class="'+tone(r.pnl)+'">'+signed(r.pnl)+'</strong><p class="small">Starting balance '+usd(a.starting)+'</p></div>'+(a.target?'<div class="rule"><div class="split small"><strong>Profit target</strong><span>'+usd(a.target)+'</span></div><div class="progress"><i style="width:'+r.progress*100+'%"></i></div><p class="small">'+(r.targetMet?'Target met on recorded P&L':usd(r.remaining)+' remaining')+'</p></div>':'')+(a.drawdown?'<div class="rule"><div class="split"><strong>Drawdown room</strong><strong class="'+tone(r.room)+'">'+usd(r.room)+'</strong></div><p class="small">'+(a.mode==='eod'?'End-of-day trailing (recorded calendar day)':'Static')+' · last recorded-day floor '+usd(r.floor)+'</p>'+(a.mode==='eod'?'<p class="small">Estimated next-day floor '+usd(r.nextFloor)+'</p>':'')+(r.breach?'<span class="badge bad spaced">Recorded threshold touch</span>':'<span class="badge good spaced">No recorded threshold touch</span>')+'</div>':'')+'<div class="row rule"><button class="btn" data-edit-account="'+e(a.id)+'">Edit account</button><button class="btn danger quiet" data-delete-account="'+e(a.id)+'">Delete</button></div></section>';}).join(''):'<section class="card">'+empty('No accounts yet','Create one before adding trades.',btn('Add account','add-account',true))+'</section>')+'</div>';}
 function importView(){const p=preview;return heading('Import &amp; sync','Bring your closed-trade history into the journal.')+'<div class="grid"><section class="card"><div class="heading"><div><h2>Import CSV</h2><p>Standard closed-trade format · USD</p></div>'+btn('Download template','template')+'</div>'+(state.accounts.length?'<label class="field">Destination account<select id="importAccount">'+accountOptions(pendingAccount||state.accounts[0].id)+'</select></label><label class="field spaced">Choose a CSV file<input id="csvFile" type="file" accept=".csv,text/csv"></label><p class="small spaced">One row per closed trade, not individual fills. Timestamps must include a timezone offset or Z. Gross P&amp;L excludes fees; fees are positive.</p><div class="spaced">'+btn('Preview file','preview',true)+'</div>':'<p>Create an account first.</p>'+btn('Add account','add-account',true))+(p?'<div class="rule spaced"><h3>Import preview: '+e(importFile)+'</h3><div class="row spaced"><span class="badge good">'+p.accepted.length+' new</span><span class="badge">'+p.duplicates.length+' skipped duplicates</span><span class="badge '+(p.errors.length?'bad':'')+'">'+p.errors.length+' invalid</span></div>'+(p.errors.length?'<ul class="preview-list small">'+p.errors.slice(0,30).map(x=>'<li>Record '+x.line+': '+e(x.message)+'</li>').join('')+'</ul>':'')+'<p class="small spaced">Only valid new rows will be imported. Rows with an external ID deduplicate by account and ID; otherwise by identical trade fields. Give distinct trades unique IDs.</p><button class="btn primary spaced" data-action="commit-import" '+(!p.accepted.length?'disabled':'')+'>Import '+p.accepted.length+' trades</button></div>':'')+'</section><section class="card"><h2>Connection status</h2><p class="small spaced">No broker credentials are required or accepted in this version. No data leaves your browser.</p><div class="rule spaced split"><strong>CSV / manual</strong><span class="badge good">Available</span></div>'+['NinjaTrader desktop','Tradovate','ProjectX / TopstepX','Rithmic','Interactive Brokers'].map(n=>'<div class="rule spaced split"><strong>'+n+'</strong><span class="badge">Planned</span></div>').join('')+'<p class="small spaced">Live connectors require platform access, testing and sometimes third-party fees. Native broker exports may need conversion to the template.</p></section></div><section class="card"><h2>Required CSV columns</h2><p class="code spaced">instrument, side, quantity, entry_time, exit_time, gross_pnl</p><p class="small spaced">Optional: id, entry_price, exit_price, fees, setup, notes. Use unique IDs for repeat imports. Keep your original broker files.</p></section>';}
 function settings(){return heading('Settings','Control your data and reporting preferences.')+'<div class="grid"><section class="card"><h2>Data &amp; backups</h2><p class="spaced">Your records are stored in this browser, not on a server. Storage is not encrypted by the app. Clearing browser data, changing devices or moving the HTML file can make records inaccessible.</p><div class="row spaced">'+btn('Export JSON backup','backup',true)+btn('Restore JSON backup','restore')+'</div><input type="file" id="restoreFile" accept=".json,application/json" hidden><div class="rule spaced"><h3>Sample dataset</h3><p class="small spaced">Replace current data with synthetic trades, or start a clean diary. Export a backup first.</p><div class="row spaced">'+btn('Load sample trades','demo')+'<button class="btn danger" data-action="reset">Start empty</button></div></div></section><section class="card"><h2>Reporting</h2><label class="field spaced">Reporting timezone<select id="timezone">'+['America/New_York','America/Costa_Rica','America/Chicago','America/Los_Angeles','UTC','Europe/London','Asia/Kolkata',state.timezone].filter((x,i,a)=>a.indexOf(x)===i).map(z=>'<option '+(z===state.timezone?'selected':'')+'>'+e(z)+'</option>').join('')+'</select></label><p class="small spaced">Trade dates and end-of-day rule estimates use this timezone’s calendar day, not the futures exchange session boundary.</p><div class="rule spaced"><h3>About this version</h3><p class="small spaced">Open Trading Diary 0.1.0 · MIT licensed. USD closed-trade analytics only. No credentials, network calls, market data, or order execution.</p></div></section></div>';}
 function render(){if(resizeObserver)resizeObserver.disconnect();document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b.dataset.view===view);b.setAttribute('aria-current',b.dataset.view===view?'page':'false');});if(accountFilter!=='all'&&!state.accounts.some(a=>a.id===accountFilter))accountFilter='all';const banner=(state.demo?'<div class="banner"><span><strong>Sample data</strong> — synthetic records, not actual trades.</span>'+btn('Start empty','reset')+'</div>':'')+(storageError?'<div class="banner warning">'+e(storageError)+' '+btn('Export backup','backup')+'</div>':'');$('#app').innerHTML=banner+({dashboard,trades,diary:journal,accounts,import:importView,settings}[view])();if(view==='dashboard'&&$('#equity')){drawChart();resizeObserver=new ResizeObserver(drawChart);resizeObserver.observe($('#equity'));}}
-function drawChart(){const canvas=$('#equity');if(!canvas)return;const rect=canvas.getBoundingClientRect(),dpr=devicePixelRatio||1,w=Math.max(100,rect.width),h=rect.height;canvas.width=w*dpr;canvas.height=h*dpr;const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);const m=C.metrics(filtered()),v=m.curve.map(x=>x.value);let lo=Math.min(0,...v),hi=Math.max(0,...v);if(lo===hi){hi+=100;lo-=100;}const pad=(hi-lo)*.08;lo-=pad;hi+=pad;const x0=66,y0=15,ww=Math.max(10,w-x0-15),hh=h-48;const x=i=>x0+ww*i/(v.length-1||1),y=n=>y0+hh*(hi-n)/(hi-lo);ctx.font='11px system-ui';ctx.textAlign='right';ctx.textBaseline='middle';for(let i=0;i<5;i++){const n=hi-(hi-lo)*i/4,yy=y(n);ctx.strokeStyle='#2b3846';ctx.beginPath();ctx.moveTo(x0,yy);ctx.lineTo(w-12,yy);ctx.stroke();ctx.fillStyle='#97a8ba';ctx.fillText(new Intl.NumberFormat('en-US',{notation:'compact',style:'currency',currency:'USD',maximumFractionDigits:1}).format(n/100),x0-8,yy);}const grad=ctx.createLinearGradient(0,y0,0,h);grad.addColorStop(0,'rgba(121,217,181,.22)');grad.addColorStop(1,'rgba(121,217,181,0)');ctx.beginPath();ctx.moveTo(x(0),y(0));v.forEach((n,i)=>ctx.lineTo(x(i),y(n)));ctx.lineTo(x(v.length-1),y(0));ctx.closePath();ctx.fillStyle=grad;ctx.fill();ctx.strokeStyle='#79d9b5';ctx.lineWidth=2.6;ctx.beginPath();v.forEach((n,i)=>i?ctx.lineTo(x(i),y(n)):ctx.moveTo(x(i),y(n)));ctx.stroke();ctx.fillStyle='#97a8ba';ctx.textAlign='left';ctx.fillText('Start',x0,h-14);ctx.textAlign='right';ctx.fillText(C.day(m.curve.at(-1).label,state.timezone),w-12,h-14);}
+function drawChart(){const canvas=$('#equity');if(!canvas)return;const rect=canvas.getBoundingClientRect(),dpr=devicePixelRatio||1,w=Math.max(100,rect.width),h=rect.height;canvas.width=w*dpr;canvas.height=h*dpr;const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);const m=C.metrics(filtered()),v=m.curve.map(x=>Number(x.value));let lo=Math.min(0,...v),hi=Math.max(0,...v);if(lo===hi){hi+=100;lo-=100;}const pad=(hi-lo)*.08;lo-=pad;hi+=pad;const x0=66,y0=15,ww=Math.max(10,w-x0-15),hh=h-48;const x=i=>x0+ww*i/(v.length-1||1),y=n=>y0+hh*(hi-n)/(hi-lo);ctx.font='11px system-ui';ctx.textAlign='right';ctx.textBaseline='middle';for(let i=0;i<5;i++){const n=hi-(hi-lo)*i/4,yy=y(n);ctx.strokeStyle='#2b3846';ctx.beginPath();ctx.moveTo(x0,yy);ctx.lineTo(w-12,yy);ctx.stroke();ctx.fillStyle='#97a8ba';ctx.fillText(new Intl.NumberFormat('en-US',{notation:'compact',style:'currency',currency:'USD',maximumFractionDigits:1}).format(n/100),x0-8,yy);}const grad=ctx.createLinearGradient(0,y0,0,h);grad.addColorStop(0,'rgba(121,217,181,.22)');grad.addColorStop(1,'rgba(121,217,181,0)');ctx.beginPath();ctx.moveTo(x(0),y(0));v.forEach((n,i)=>ctx.lineTo(x(i),y(n)));ctx.lineTo(x(v.length-1),y(0));ctx.closePath();ctx.fillStyle=grad;ctx.fill();ctx.strokeStyle='#79d9b5';ctx.lineWidth=2.6;ctx.beginPath();v.forEach((n,i)=>i?ctx.lineTo(x(i),y(n)):ctx.moveTo(x(i),y(n)));ctx.stroke();ctx.fillStyle='#97a8ba';ctx.textAlign='left';ctx.fillText('Start',x0,h-14);ctx.textAlign='right';ctx.fillText(C.day(m.curve.at(-1).label,state.timezone),w-12,h-14);}
 function go(v){view=v;preview=null;render();window.scrollTo(0,0);}
 function input(label,name,value='',type='text',extra=''){return '<label>'+label+'<input name="'+name+'" type="'+type+'" value="'+e(value)+'" '+extra+'></label>';}
 function select(label,name,values,value){return '<label>'+label+'<select name="'+name+'">'+values.map(x=>'<option value="'+e(Array.isArray(x)?x[0]:x)+'" '+((Array.isArray(x)?x[0]:x)===value?'selected':'')+'>'+e(Array.isArray(x)?x[1]:x)+'</option>').join('')+'</select></label>';}

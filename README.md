@@ -13,7 +13,7 @@ not yet established external adoption, production readiness, or third-party vali
 
 ## Open Trading Diary
 
-A free, local-first trading journal companion for personal, funded and evaluation accounts. [Get started with the standalone HTML application](apps/trading-diary/README.md). Alpha 0.1.0 supports manual and standard CSV closed-trade import, performance analytics, journal notes and configurable realized drawdown estimates. Direct broker connections are planned, not yet implemented.
+A free, local-first trading journal companion for personal, funded and evaluation accounts. [Open the web diary](https://mkspillai.github.io/futures-session-toolkit/) or [read the setup and offline instructions](apps/trading-diary/README.md). The early alpha supports manual and standard CSV closed-trade import, performance analytics (including streaks, payoff and side breakdowns), journal notes and configurable realized drawdown estimates. Direct broker connections are planned, not yet implemented.
 
 ## Install from source
 

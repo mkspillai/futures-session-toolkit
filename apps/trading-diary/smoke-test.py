@@ -39,6 +39,11 @@ with sync_playwright() as p:
     page.get_by_role("button",name="Import 1 trades").click()
     page.get_by_role("button",name="Overview",exact=True).click()
     page.get_by_text("+$156.50",exact=True).first.wait_for()
+    page.get_by_text("Avg winner",exact=True).wait_for()
+    page.get_by_text("Payoff ratio",exact=True).wait_for()
+    page.get_by_text("Max streaks",exact=True).wait_for()
+    page.get_by_text("2W / 0L",exact=True).wait_for()
+    page.get_by_role("heading",name="By side").wait_for()
     page.reload()
     page.get_by_text("+$156.50",exact=True).first.wait_for()
     page.get_by_role("button",name="Settings",exact=True).click()
@@ -55,10 +60,23 @@ with sync_playwright() as p:
     page.get_by_role("button",name="Load sample trades").click()
     page.get_by_role("button",name="Overview",exact=True).click()
     page.get_by_text("Sample data",exact=True).wait_for()
-    page.screenshot(path="/tmp/trading-diary-desktop.png",full_page=True)
+    page.get_by_role("heading",name="By side").wait_for()
+    page.get_by_role("cell",name="short",exact=True).first.wait_for()
     page.set_viewport_size({"width":390,"height":844})
-    page.screenshot(path="/tmp/trading-diary-mobile.png",full_page=True)
     assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+    # Generate a valid synthetic worst-case history in the isolated browser (no storage writes).
+    page.set_viewport_size({"width":1440,"height":1000})
+    page.evaluate("""() => {
+        state=C.blank();
+        const a=C.account({id:'stress',name:'Stress test',type:'Evaluation',starting:5000000,target:300000,drawdown:200000});
+        state.accounts=[a];
+        const base=C.trade({id:'base',accountId:a.id,instrument:'MNQ',side:'long',quantity:1,entry:'2026-12-21T09:30:00Z',exit:'2026-12-21T09:40:00Z',gross:-1e11,fees:1e11},state.accounts);
+        state.trades=Array.from({length:50000},(_,i)=>({...base,id:String(i)}));
+        accountFilter='all';from='';to='';view='dashboard';render();
+    }""")
+    page.get_by_text("-$100,000,000,000,000.00",exact=True).first.wait_for()
+    page.get_by_role("button",name="Accounts",exact=True).first.click()
+    page.get_by_text("$100,000,000,003,000.00 remaining",exact=True).wait_for()
     assert not errors,errors
-    print("Passed account, trade, diary, CSV, storage, backup/restore, sample and mobile smoke tests")
+    print("Passed account, trade, diary, analytics, CSV, storage, backup/restore, sample, mobile and large-aggregate smoke tests")
     b.close()
