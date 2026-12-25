@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright
 with sync_playwright() as p:
     b=p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"), args=["--no-sandbox"], headless=True)
     page=b.new_page(viewport={"width":1440,"height":1000},accept_downloads=True)
+    page.set_default_timeout(12000)
     page.on("dialog",lambda d:d.accept())
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
@@ -47,6 +48,7 @@ with sync_playwright() as p:
         backup=Path(d)/"backup.json";dl.value.save_as(backup)
         page.get_by_role("button",name="Start empty",exact=True).click()
         page.locator('#restoreFile').set_input_files(backup)
+        page.get_by_text("Backup restored",exact=True).wait_for()
         page.get_by_role("button",name="Overview",exact=True).click()
         page.get_by_text("+$156.50",exact=True).first.wait_for()
     page.get_by_role("button",name="Settings",exact=True).click()
