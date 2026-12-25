@@ -7,9 +7,12 @@
   function money(v, label='Amount') {
     const s=String(v??'').trim();
     if(!/^[+-]?\d+(?:\.\d{1,2})?$/.test(s)) fail(label+' must be a number with up to two decimal places.');
-    const n=Math.round(Number(s)*100);
-    if(!Number.isSafeInteger(n)||Math.abs(n)>1e11) fail(label+' is out of range.');
-    return n;
+    const negative=s.startsWith('-'),parts=s.replace(/^[+-]/,'').split('.');
+    // Parse the decimal text directly rather than multiplying a binary float.
+    const whole=parts[0].replace(/^0+(?=\d)/,'');if(whole.length>10)fail(label+' is out of range.');
+    const n=BigInt(whole)*100n+BigInt((parts[1]||'').padEnd(2,'0'));
+    if(n>100000000000n)fail(label+' is out of range.');
+    return Number(negative?-n:n);
   }
   const cents = (n, label) => {
     if(!Number.isSafeInteger(n)||Math.abs(n)>1e11) fail(label+' must be integer cents.');
@@ -77,7 +80,8 @@
     return {version:1,timezone,demo:raw.demo===true,accounts,trades,journal:unique(raw.journal.map(j=>journal(j,accounts)),'journal')};
   }
   const net = t => t.gross-t.fees;
-  const ordered = trades => [...trades].sort((a,b)=>a.exit.localeCompare(b.exit)||a.id.localeCompare(b.id));
+  const ascii = (a,b) => a<b?-1:a>b?1:0;
+  const ordered = trades => [...trades].sort((a,b)=>Date.parse(a.exit)-Date.parse(b.exit)||ascii(a.id,b.id));
   // Keep every aggregate exact. Return numbers in the safe range for API compatibility;
   // larger derived totals remain BigInt. Persisted amounts are still integer numbers.
   const exact = n => n >= BigInt(Number.MIN_SAFE_INTEGER) && n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : n;
@@ -99,15 +103,25 @@
   function rules(a,trades,tz) {
     const rows=ordered(trades.filter(t=>t.accountId===a.id));
     const starting=BigInt(a.starting),drawdown=BigInt(a.drawdown),target=BigInt(a.target);
-    let balance=starting,high=starting,floor=starting-drawdown,breach=null,current='';
+    let balance=starting,high=starting,floor=starting-drawdown,breach=null,touch=null,current='',lastExit=null;
+    // EOD closes use the prior floor. Once the replay breaches, freeze its
+    // floor; still show every recorded trade in account P&L/balance.
+    function closeDay(){
+      if(!drawdown||breach||!lastExit)return;
+      if(balance<=floor){breach=lastExit;return;}
+      high=maxInt(high,balance);floor=high-drawdown;
+    }
     for(const t of rows){
       const d=day(t.exit,tz);
-      if(current&&d!==current&&a.mode==='eod'){high=maxInt(high,balance);floor=high-drawdown;}
-      current=d;balance+=BigInt(net(t));
-      if(drawdown&&balance<=floor&&!breach)breach=t.exit;
+      if(current&&d!==current&&a.mode==='eod')closeDay();
+      current=d;lastExit=t.exit;balance+=BigInt(net(t));
+      if(drawdown&&balance<=floor&&!touch)touch=t.exit;
+      if(a.mode==='static'&&touch&&!breach)breach=touch;
     }
-    const nextFloor=a.mode==='eod'?maxInt(high,balance)-drawdown:floor, pnl=balance-starting;
-    return {balance:exact(balance),pnl:exact(pnl),floor:drawdown?exact(floor):null,nextFloor:drawdown?exact(nextFloor):null,room:drawdown?exact(balance-floor):null,breach,progress:target?Math.max(0,Math.min(1,Number(pnl)/Number(target))):null,targetMet:target>0n&&pnl>=target,remaining:target?exact(maxInt(0n,target-pnl)):null};
+    const lastDayFloor=floor;
+    if(a.mode==='eod'&&current)closeDay();
+    const nextFloor=floor,pnl=balance-starting;
+    return {balance:exact(balance),pnl:exact(pnl),floor:drawdown?exact(lastDayFloor):null,nextFloor:drawdown?exact(nextFloor):null,room:drawdown?exact(balance-lastDayFloor):null,breach,touch,breachProvisional:a.mode==='eod'&&breach!==null&&breach===lastExit,progress:target?Math.max(0,Math.min(1,Number(pnl)/Number(target))):null,targetMet:target>0n&&pnl>=target,remaining:target?exact(maxInt(0n,target-pnl)):null};
   }
   function parseCSV(input) {
     const s=String(input).replace(/^\uFEFF/,'');if(s.length>10000000)fail('CSV exceeds 10 MB.');

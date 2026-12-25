@@ -1,0 +1,44 @@
+[
+  {
+    "name": "intraday touch recovers by close, then normal trailing",
+    "start": 100000, "distance": 10000,
+    "trades": [
+      {"day":"2026-12-21","gross":-9999,"fee":1},
+      {"day":"2026-12-21","gross":15001,"fee":1},
+      {"day":"2026-12-22","gross":-2000,"fee":0}
+    ],
+    "daily": [
+      {"day":"2026-12-21","net":5000,"balance":105000,"before":90000,"after":95000,"breached":false},
+      {"day":"2026-12-22","net":-2000,"balance":103000,"before":95000,"after":95000,"breached":false}
+    ],
+    "recordedBalance":103000,"floor":95000,"nextFloor":95000,"touch":true,"breach":false,"provisional":false
+  },
+  {
+    "name": "closing breach freezes floor despite subsequent recovery",
+    "start":100000,"distance":10000,
+    "trades":[
+      {"day":"2026-12-21","gross":20000,"fee":0},
+      {"day":"2026-12-22","gross":-9999,"fee":1},
+      {"day":"2026-12-23","gross":50000,"fee":0}
+    ],
+    "daily":[
+      {"day":"2026-12-21","net":20000,"balance":120000,"before":90000,"after":110000,"breached":false},
+      {"day":"2026-12-22","net":-10000,"balance":110000,"before":110000,"after":110000,"breached":true}
+    ],
+    "recordedBalance":160000,"floor":110000,"nextFloor":110000,"touch":true,"breach":true,"provisional":false
+  },
+  {
+    "name":"latest recorded day closing breach is provisional",
+    "start":100000,"distance":10000,
+    "trades":[{"day":"2026-12-21","gross":-10000,"fee":0}],
+    "daily":[{"day":"2026-12-21","net":-10000,"balance":90000,"before":90000,"after":90000,"breached":true}],
+    "recordedBalance":90000,"floor":90000,"nextFloor":90000,"touch":true,"breach":true,"provisional":true
+  },
+  {
+    "name":"final positive day updates only the estimated next-day floor",
+    "start":100000,"distance":10000,
+    "trades":[{"day":"2026-12-21","gross":12501,"fee":1}],
+    "daily":[{"day":"2026-12-21","net":12500,"balance":112500,"before":90000,"after":102500,"breached":false}],
+    "recordedBalance":112500,"floor":90000,"nextFloor":102500,"touch":false,"breach":false,"provisional":false
+  }
+]

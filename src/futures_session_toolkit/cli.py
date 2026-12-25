@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Iterator
 from .sessions import Bar, summarize, running_vwap
-from .risk import Contract, estimate_risk, max_contracts
+from .risk import Contract, estimate_risk, max_contracts, decimal
 from .drawdown import DrawdownRule, replay_eod
 from .journal import summarize_pnl
 from .backtest import BacktestConfig, Entry, Exit, run_backtest
@@ -18,10 +18,11 @@ def _rows(path: str) -> Iterator[dict[str, str]]:
         yield from csv.DictReader(source)
 
 
-def _bars(path: str) -> Iterator[Bar]:
+def _bars(path: str, *, exact_prices: bool = False) -> Iterator[Bar]:
+    price = decimal if exact_prices else float
     for row in _rows(path):
         yield Bar(datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")),
-                  *(float(row[key]) for key in ("open", "high", "low", "close", "volume")))
+                  *(price(row[key]) for key in ("open", "high", "low", "close")), float(row["volume"]))
 
 
 def _signal_map(path: str):
@@ -99,7 +100,7 @@ def main(argv=None):
             )
             def strategy(ctx):
                 return signals.pop(ctx.bar.timestamp.astimezone(timezone.utc), None)
-            result = run_backtest(_bars(args.csv), strategy, config)
+            result = run_backtest(_bars(args.csv, exact_prices=True), strategy, config)
             if signals:
                 raise ValueError("one or more signal timestamps do not match a bar")
             _emit(asdict(result))

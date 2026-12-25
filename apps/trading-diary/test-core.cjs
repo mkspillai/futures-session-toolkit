@@ -45,3 +45,27 @@ test('cancellation does not silently lose a cent',()=>{
   assert.equal(C.metrics(rows).pnl,-8997200000000001);
   assert.equal(C.group(rows,x=>x.side)[0].pnl,-8997200000000001);
 });
+
+test('exact money text near supported limit and signed cents',()=>{
+  for(const [raw,cents] of [['999999999.99',99999999999],['1000000000.00',100000000000],['-0.01',-1],['+000000000000001.09',109],['-0.00',0]])assert.equal(C.money(raw),cents);
+  for(const raw of ['1000000000.01','-1000000000.01','1e3','1.001'])assert.throws(()=>C.money(raw));
+});
+test('equal close instants use matching ordinal ID order',()=>{
+  const s=fixtures(),rows=[t(s,{id:'a',gross:-200,fees:0}),t(s,{id:'Z',gross:100,fees:0})];
+  assert.deepEqual(C.ordered(rows).map(x=>x.id),['Z','a']);
+  assert.equal(C.metrics(rows).dd,200);
+});
+const eodFixtures=require('../../tests/fixtures/eod-replay.json');
+for(const f of eodFixtures)test('shared EOD replay: '+f.name,()=>{
+  const a=C.account({id:'a',name:'Test',type:'Evaluation',starting:f.start,drawdown:f.distance,mode:'eod'});
+  const rows=f.trades.map((r,i)=>C.trade({id:String(i),accountId:a.id,instrument:'MNQ',side:'long',quantity:1,entry:r.day+'T14:00:00Z',exit:r.day+'T14:'+String(i+1).padStart(2,'0')+':00Z',gross:r.gross,fees:r.fee},[a]));
+  const r=C.rules(a,rows,'America/New_York');
+  assert.equal(r.balance,f.recordedBalance); assert.equal(r.floor,f.floor); assert.equal(r.nextFloor,f.nextFloor);
+  assert.equal(Boolean(r.touch),f.touch); assert.equal(Boolean(r.breach),f.breach); assert.equal(r.breachProvisional,f.provisional);
+  // Compare each daily prefix with the Python fixture's expected daily floors.
+  for(const row of f.daily){
+    const prefix=rows.filter(t=>C.day(t.exit,'America/New_York')<=row.day);
+    const p=C.rules(a,prefix,'America/New_York');
+    assert.equal(p.balance,row.balance); assert.equal(p.floor,row.before); assert.equal(p.nextFloor,row.after); assert.equal(Boolean(p.breach),row.breached);
+  }
+});

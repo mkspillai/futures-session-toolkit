@@ -110,3 +110,7 @@ The `--leave-open` flag retains the final position and reports marked equity.
 An unfilled final instruction is identified separately.
 
 Neither backtests nor example outputs establish real-world investment performance.
+
+## Numeric accuracy
+
+The backtest command parses OHLC CSV price fields directly as Decimal values before tick alignment. Python callers should pass Decimal prices for precision-sensitive data; float inputs may already have lost information. Tick alignment and whole-tick boundaries use exact rational arithmetic, and monetary balances, fees and realized P&L use exact finite decimal operations rather than context-rounded sums. Ratios remain context-rounded. Session and HLC3 VWAP research outputs are approximate.

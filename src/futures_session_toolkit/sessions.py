@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from enum import Enum
 from math import isfinite
+from decimal import Decimal
 from typing import Iterable, Iterator
 from zoneinfo import ZoneInfo
 
@@ -25,16 +26,16 @@ class Session(str, Enum):
 @dataclass(frozen=True)
 class Bar:
     timestamp: datetime
-    open: float
-    high: float
-    low: float
-    close: float
+    open: float | Decimal
+    high: float | Decimal
+    low: float | Decimal
+    close: float | Decimal
     volume: float
 
     def __post_init__(self):
         if self.timestamp.tzinfo is None or self.timestamp.utcoffset() is None:
             raise ValueError("timestamp must be timezone-aware")
-        if not all(isfinite(v) for v in (self.open, self.high, self.low, self.close, self.volume)):
+        if not all(v.is_finite() if isinstance(v, Decimal) else isfinite(v) for v in (self.open, self.high, self.low, self.close, self.volume)):
             raise ValueError("OHLCV values must be finite")
         if self.low > min(self.open, self.close) or self.high < max(self.open, self.close) or self.low > self.high:
             raise ValueError("OHLC prices are inconsistent")
@@ -46,10 +47,10 @@ class Bar:
 class SessionSummary:
     trading_date: date
     session: Session
-    open: float
-    high: float
-    low: float
-    close: float
+    open: float | Decimal
+    high: float | Decimal
+    low: float | Decimal
+    close: float | Decimal
     volume: float
     bars: int
     vwap: float | None
@@ -88,7 +89,7 @@ def _ordered(bars: Iterable[Bar]) -> Iterator[Bar]:
 
 def _weighted_price(bar: Bar) -> float:
     # HLC3 is a bar-level approximation rather than trade-by-trade VWAP.
-    return ((bar.high + bar.low + bar.close) / 3.0) * bar.volume
+    return ((float(bar.high) + float(bar.low) + float(bar.close)) / 3.0) * float(bar.volume)
 
 
 def running_vwap(bars: Iterable[Bar], reset: str = "trading_day") -> Iterator[tuple[datetime, float | None]]:
@@ -108,7 +109,7 @@ def running_vwap(bars: Iterable[Bar], reset: str = "trading_day") -> Iterator[tu
             weighted = volume = 0.0
             previous_key = key
         weighted += _weighted_price(bar)
-        volume += bar.volume
+        volume += float(bar.volume)
         yield bar.timestamp, weighted / volume if volume else None
 
 
@@ -128,7 +129,7 @@ def summarize(bars: Iterable[Bar]) -> list[SessionSummary]:
         high = max(high, bar.high)
         low = min(low, bar.low)
         closing = bar.close
-        volume += bar.volume
+        volume += float(bar.volume)
         weighted += _weighted_price(bar)
         count += 1
     if current_key is not None:

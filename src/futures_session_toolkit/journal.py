@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Iterable
 from .risk import decimal
+from ._decimal_math import add, sub
 
 
 @dataclass(frozen=True)
@@ -23,16 +24,20 @@ class JournalStats:
 def summarize_pnl(pnl: Iterable[object]) -> JournalStats:
     """Metrics from chronological net realized trade P&L, not mark-to-market."""
     values = [decimal(value) for value in pnl]
-    gross_profit = sum((x for x in values if x > 0), Decimal(0))
-    gross_loss = -sum((x for x in values if x < 0), Decimal(0))
+    gross_profit = gross_loss = Decimal(0)
+    for value in values:
+        if value > 0:
+            gross_profit = add(gross_profit, value)
+        elif value < 0:
+            gross_loss = sub(gross_loss, value)
     wins = sum(x > 0 for x in values)
     losses = sum(x < 0 for x in values)
     count = len(values)
     equity = peak = max_drawdown = Decimal(0)
     for value in values:
-        equity += value
+        equity = add(equity, value)
         peak = max(peak, equity)
-        max_drawdown = max(max_drawdown, peak - equity)
+        max_drawdown = max(max_drawdown, sub(peak, equity))
     return JournalStats(
         count, wins, losses, count - wins - losses, equity, gross_profit, gross_loss,
         Decimal(wins) / count if count else None,

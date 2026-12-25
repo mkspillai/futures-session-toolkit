@@ -71,7 +71,13 @@ futures-session backtest examples/bars.csv --signals examples/signals.csv --tick
 ```
 
 All output is JSON. Decimal monetary values are emitted as strings to avoid
-binary floating-point rounding. Undefined statistics are emitted as null.
+binary floating-point rounding. Backtest CSV prices are parsed directly as Decimal;
+provide Decimal or decimal strings to the Python monetary APIs when precision matters.
+Finite monetary sums, differences, products and integral tick counts are exact;
+ratios (win rate, profit factor, expectancy) are rounded by the Decimal context.
+Decimal inputs are limited to 1,000 digits and exponent magnitude 1,000.
+Session/VWAP CLI research output remains approximate floating point. Undefined
+statistics are emitted as null.
 
 ### CSV formats
 
@@ -148,7 +154,10 @@ Daylight-saving folds are compared by UTC instants, not local wall-clock time.
   experience gaps, greater slippage, and losses can exceed estimates. Verify tick
   metadata and costs with the applicable broker or exchange.
 - EOD replay compares net closing balance against the previously established floor and
-  moves the floor after a non-breaching close. An optional lock caps the floor.
+  moves the floor after a non-breaching close, stopping at the first breach. An
+  optional lock caps the floor. The diary uses the same closing logic for supplied
+  calendar-day net totals, without the optional lock; it separately displays
+  observed intraday touches and all recorded balances. The latest day is provisional.
   It does not model intraday breaches, real-time liquidation, payouts, fees not already
   in the supplied P&L, or any specific provider's evaluation rules.
 - Journal drawdown uses the sequence of realized net P&L from an initial baseline of zero,
