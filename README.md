@@ -11,6 +11,10 @@ strategy, or order-execution integration.
 **Status:** early alpha (0.2.0). The included example data are synthetic. This project has
 not yet established external adoption, production readiness, or third-party validation.
 
+## Open Trading Diary
+
+A free, local-first trading journal companion for personal, funded and evaluation accounts. [Get started with the standalone HTML application](apps/trading-diary/README.md). Alpha 0.1.0 supports manual and standard CSV closed-trade import, performance analytics, journal notes and configurable realized drawdown estimates. Direct broker connections are planned, not yet implemented.
+
 ## Install from source
 
 Python 3.10+; no runtime package dependencies. Systems without the IANA timezone database
