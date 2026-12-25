@@ -16,3 +16,5 @@ should be clearly identified. No promotional performance claims or fabricated me
 
 Please be respectful, constructive, and specific. Harassment and discrimination are not
 welcome. Maintainers may close off-topic or abusive issues and pull requests.
+
+Report security vulnerabilities privately where possible; see [SECURITY.md](SECURITY.md).
