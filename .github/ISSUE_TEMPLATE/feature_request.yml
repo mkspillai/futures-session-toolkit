@@ -1,0 +1,16 @@
+name: Feature or research improvement
+description: Propose a useful, testable improvement.
+title: 'Feature: '
+body:
+  - type: textarea
+    attributes:
+      label: Problem and use case
+      description: Explain the missing capability and who would use it.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed behavior and edge cases
+      description: Include an example using synthetic or redistributable data.
+    validations:
+      required: true

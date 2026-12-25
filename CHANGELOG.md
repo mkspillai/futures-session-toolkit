@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — deterministic backtesting alpha
+
+- Single-instrument event-driven long/short backtesting with next-bar market fills.
+- Configurable stop/target brackets, gap behavior, collision policy, fee and slippage handling.
+- Realized trades and close-marked equity, accounting, drawdown, and CSV signals CLI.
+- 18 additional unit tests, backtesting methodology, issue templates and PyPI trusted publishing workflow.
+
 ## 0.1.0 — initial alpha
 
 - Timezone-aware ET research sessions and trading-date classification.

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "futures-session-toolkit"
-version = "0.1.0"
-description = "Dependency-free tools for futures session analytics, research, and drawdown replay"
+version = "0.2.0"
+description = "Dependency-free tools for futures analytics, backtesting, and drawdown replay"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -16,6 +16,10 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "Topic :: Scientific/Engineering :: Information Analysis",
 ]
+[project.urls]
+Homepage = "https://github.com/mkspillai/futures-session-toolkit"
+Issues = "https://github.com/mkspillai/futures-session-toolkit/issues"
+
 [project.scripts]
 futures-session = "futures_session_toolkit.cli:main"
 

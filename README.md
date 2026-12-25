@@ -1,14 +1,14 @@
 # Futures Session Toolkit
 
-Small, dependency-free Python building blocks for reproducible futures market-data research.
+Small, dependency-free Python building blocks for reproducible futures market-data research and backtesting.
 
 Futures analysis often requires combining a timezone-aware session model, bar-based VWAP,
-contract arithmetic, and realized equity statistics. This toolkit brings those components
+contract arithmetic, realized equity statistics, and explicit fill assumptions. This toolkit brings those components
 together in an inspectable, testable package that runs locally without a commercial data
 feed, brokerage login, or paid service. It does not contain a trading signal, proprietary
 strategy, or order-execution integration.
 
-**Status:** early alpha (0.1.0). The included example data are synthetic. This project has
+**Status:** early alpha (0.2.0). The included example data are synthetic. This project has
 not yet established external adoption, production readiness, or third-party validation.
 
 ## Install from source
@@ -30,6 +30,7 @@ python -m unittest discover -s tests -v
 | Risk arithmetic | User-supplied contract tick metadata, estimated transaction costs and integer sizing |
 | Drawdown | Replay a configurable end-of-day trailing floor against net daily P&L |
 | Journal | Realized trade count, win/loss, expectancy, profit factor and peak-to-trough drawdown |
+| Backtesting | Next-bar market execution, long/short positions, brackets, transaction costs, and marked equity |
 | CLI | Read CSV and emit JSON for all major workflows |
 
 ## Session conventions
@@ -61,6 +62,7 @@ futures-session vwap examples/bars.csv --reset session
 futures-session journal examples/trades.csv
 futures-session drawdown examples/daily.csv --start 50000 --distance 1000 --lock-at 50000
 futures-session risk --tick-size 0.25 --tick-value 0.50 --entry 100 --stop 98 --contracts 2 --fee 1.20 --slippage-ticks 2
+futures-session backtest examples/bars.csv --signals examples/signals.csv --tick-size 0.25 --tick-value 0.50 --start 1000
 ```
 
 All output is JSON. Decimal monetary values are emitted as strings to avoid
@@ -72,6 +74,13 @@ binary floating-point rounding. Undefined statistics are emitted as null.
   (e.g. UTC Z); strictly ascending unique instants, one instrument per file.
 - Daily P&L: `date,net_pnl`. ISO dates strictly ascending and unique.
 - Trade P&L: `net_pnl`, chronological trade order; include costs in the supplied net values.
+
+### Backtesting engine
+
+The engine exposes an event-driven Python interface and a CSV-signal CLI. It uses
+next-supplied-bar execution, deterministic bracket collision policies, Decimal accounting,
+realized trade stats, and a close-marked equity curve.
+See [execution assumptions and examples](docs/backtesting.md) before running it.
 
 ### Python API
 
@@ -109,6 +118,9 @@ print(estimate_risk(spec, entry="100", stop="98", contracts=2, round_trip_fee="1
 - Journal drawdown uses the sequence of realized net P&L from an initial baseline of zero,
   not intratrade equity. Win rate counts all trades including breakevens in the denominator;
   profit factor is undefined with no gross losses. No performance claims are made.
+- Backtests require tick-aligned OHLC data. They cannot model intrabar path, realistic
+  liquidity, margin restrictions or order book dynamics. They simulate a single instrument
+  and one position at a time and default to a conservative stop-first collision policy.
 - No live trade execution, automatic data sourcing, recommendation, or guarantee of profits.
 
 ## Contributing
@@ -117,7 +129,7 @@ We welcome reproducible bug reports, data-format ideas, test cases, and pull req
 Please read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing.
 
 See [ROADMAP.md](ROADMAP.md) for intended improvements and [CHANGELOG.md](CHANGELOG.md)
-for released changes. Please do not share credentials, private broker data or proprietary
+for released changes, and [maintainer guide](docs/maintainer.md) for release setup. Please do not share credentials, private broker data or proprietary
 strategies in issues or pull requests.
 
 ## License

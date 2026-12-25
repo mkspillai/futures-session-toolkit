@@ -1,0 +1,21 @@
+name: Reproducible bug report
+description: Report a specific reproducible issue in the toolkit.
+title: 'Bug: '
+body:
+  - type: textarea
+    attributes:
+      label: Expected and actual behavior
+      description: What happened and what should have happened?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Minimal reproducer
+      description: Share a small synthetic input and code, with no real account data or credentials.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Toolkit version and Python version
+    validations:
+      required: true
