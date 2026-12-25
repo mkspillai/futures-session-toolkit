@@ -4,7 +4,7 @@ The initial alpha prioritizes auditable primitives. The following are proposed, 
 
 - [ ] Optional exchange-calendar integration for holidays, early closes and contract-specific windows.
 - [ ] Configurable named sessions and validation for bars crossing session boundaries.
-- [ ] Timestamp-gap and duplicate diagnostics for imported OHLCV data.
+- [x] Timestamp-gap and duplicate diagnostics for imported OHLCV data (read-only Python API; CLI integration still planned).
 - [ ] Trade-level VWAP and volume-at-price analytics when suitable licensed or synthetic tick data are provided.
 - [ ] Streaming CSV processing and standardized output schema.
 - [x] Initial event-driven research harness with explicit fill, fee, and look-ahead constraints.

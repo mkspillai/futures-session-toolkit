@@ -21,3 +21,27 @@ test('export/import preserves gross and fees, protects formula strings',()=>{con
 test('backup rejects duplicate IDs and dangling account references',()=>{const s=fixtures();const x=t(s);assert.throws(()=>C.validate({...s,trades:[x,x]}));assert.throws(()=>C.validate({...s,accounts:[],trades:[x]}));});
 test('journal validates dates and account',()=>{const s=fixtures(),j={accountId:'a',date:'2026-12-21',mood:'Focused',discipline:'Yes'};assert.equal(C.journal(j,s.accounts).date,j.date);assert.throws(()=>C.journal({...j,date:'2026-02-30'},s.accounts));});
 test('re-importing an exported manual trade skips its original ID',()=>{const s=fixtures();s.trades=[t(s,{id:'manual-001'})];assert.equal(C.previewCSV(C.exportCSV(s.trades),'a',s).duplicates.length,1);});
+
+test('large aggregate totals, drawdown and account results are exact',()=>{
+  const s=fixtures(), base=t(s,{id:'base',gross:-1e11,fees:1e11});
+  const rows=Array.from({length:50000},(_,i)=>({...base,id:String(i).padStart(5,'0')}));
+  const m=C.metrics(rows);
+  assert.equal(m.pnl,-10000000000000000n);
+  assert.equal(m.dd,10000000000000000n);
+  assert.equal(m.curve.at(-1).value,m.pnl);
+  assert.equal(C.group(rows,x=>x.side)[0].pnl,m.pnl);
+  const r=C.rules(s.accounts[0],rows,s.timezone);
+  assert.equal(r.pnl,m.pnl);
+  assert.equal(r.remaining,10000000000300000n);
+  assert.equal(r.progress,0);
+  assert.ok(r.breach);
+  assert.doesNotThrow(()=>JSON.stringify({...s,trades:rows}));
+});
+test('cancellation does not silently lose a cent',()=>{
+  const s=fixtures(), base=t(s,{gross:-1e11,fees:1e11});
+  const rows=Array.from({length:45036},(_,i)=>({...base,id:'loss'+i}));
+  rows.push({...base,id:'odd',gross:-1,fees:0});
+  for(let i=0;i<100;i++)rows.push({...base,id:'win'+i,gross:1e11,fees:0});
+  assert.equal(C.metrics(rows).pnl,-8997200000000001);
+  assert.equal(C.group(rows,x=>x.side)[0].pnl,-8997200000000001);
+});

@@ -4,6 +4,8 @@ A free, MIT-licensed, dependency-free, local-first browser journal for futures t
 
 ## Run it
 
+Use the [hosted diary](https://mkspillai.github.io/futures-session-toolkit/) or follow these offline instructions. Start with sample data to explore the application without sharing trading records.
+
 1. Open the repository's [index.html](index.html) and download the raw file.
 2. Open the downloaded HTML in a modern desktop browser. No installation, login, server or internet connection is required.
 3. Create an account with your starting balance, or load the clearly labeled synthetic dataset from Settings.
@@ -15,7 +17,7 @@ Alternatively, from a clone run `python -m http.server 8000 --directory apps/tra
 ## Current features
 
 - Separate accounts (evaluation, funded, personal)
-- Closed-trade gross/net P&L, total fees, win rate (flat trades included in denominator), profit factor, average net trade, realized peak-to-trough drawdown, cumulative P&L and setup/day grouping
+- Closed-trade gross/net P&L, total fees, win rate (flat trades included in denominator), profit factor, average net trade, realized peak-to-trough drawdown, cumulative P&L and setup/day grouping, average and largest winners/losers, win/loss streaks, payoff ratio, average hold duration and long/short breakdown
 - Trade notes, setup labels, daily mindset, plan adherence and journal notes
 - Account and date filters, edit/delete, CSV preview and duplicate detection, CSV export by account, validated JSON backup/restore
 - Simple configurable profit targets and static or calendar-day end-of-day trailing drawdown estimates
@@ -48,13 +50,15 @@ Third-party API access may cost money or require subscriptions/approval. The app
 
 ```sh
 python build.py
-node --test test-core.cjs
+node --test test-core.cjs test-analytics.cjs
 # Optional real-browser tests:
 python -m pip install playwright
 python -m playwright install chromium
 python smoke-test.py
 ```
 
-Source: `core.js` (pure model and analytics), `app.html` (UI template), `build.py` (embeds core; generated `index.html`). The generated app has no third-party dependencies, and browser network connections are disabled via CSP. See the root MIT LICENSE.
+Source: `core.js` (pure model and CSV helpers), `analytics.js` (closed-trade averages, streaks, payoff, and side breakdowns), `app.html` (UI template), `build.py` (embeds core and analytics; generated `index.html`). The generated app has no third-party dependencies, and browser network connections are disabled via CSP. See the root MIT LICENSE.
+
+Integer-cent aggregates are exact, including totals outside JavaScript’s safe integer range (returned as BigInt by analytics helpers). Averages, ratios and chart coordinates are approximate numeric displays; the stored JSON/CSV format is unchanged. The diary runs locally and does not track live equity or certify prop-firm compliance.
 
 This is an early alpha, not an audited financial recordkeeping system. Use reconciled broker statements as your source of truth.
