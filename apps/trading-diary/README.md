@@ -4,7 +4,7 @@ A free, MIT-licensed, dependency-free, local-first browser journal for futures t
 
 ## Run it
 
-Use the [hosted diary](https://mkspillai.github.io/futures-session-toolkit/) or follow these offline instructions. Start with sample data to explore the application without sharing trading records.
+Use the [hosted diary](https://mkspillai.github.io/futures-session-toolkit/) or follow these offline instructions. On an empty diary, select **Try sample data** on the overview and confirm to explore clearly labeled synthetic records. The shortcut is unavailable when accounts or records already exist; Settings still offers explicit sample/reset controls with a replacement warning. You do not need to share trading records.
 
 1. Open the repository's [index.html](index.html) and download the raw file.
 2. Open the downloaded HTML in a modern desktop browser. No installation, login, server or internet connection is required.
