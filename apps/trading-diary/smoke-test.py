@@ -8,11 +8,33 @@ with sync_playwright() as p:
     b=p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"), args=["--no-sandbox"], headless=True)
     page=b.new_page(viewport={"width":1440,"height":1000},accept_downloads=True)
     page.set_default_timeout(12000)
-    page.on("dialog",lambda d:d.accept())
+    dialog_response={"accept":True}
+    page.on("dialog",lambda d:d.accept() if dialog_response["accept"] else d.dismiss())
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.goto((Path(__file__).parent/"index.html").as_uri())
     page.get_by_role("heading",name="Performance overview").wait_for()
+    # The empty dashboard shortcut is cancellable and clearly labels synthetic data.
+    demo=page.get_by_role("button",name="Try sample data",exact=True)
+    demo.wait_for()
+    dialog_response["accept"]=False
+    demo.click()
+    assert demo.is_visible()
+    assert page.evaluate("localStorage.getItem(KEY) === null")
+    dialog_response["accept"]=True
+    demo.click()
+    page.get_by_text("Sample data",exact=True).wait_for()
+    assert not demo.is_visible()
+    page.get_by_role("button",name="Start empty",exact=True).click()
+    demo.wait_for()
+    # Simulate a different tab saving records between rendering and activation.
+    page.evaluate("localStorage.setItem(KEY,JSON.stringify(C.demo()))")
+    demo.click()
+    page.get_by_text("Saved diary changed in another tab. Reload before loading sample data.",exact=True).wait_for()
+    assert page.evaluate("C.validate(JSON.parse(localStorage.getItem(KEY))).trades.length > 0")
+    page.evaluate("localStorage.removeItem(KEY)")
+    page.reload()
+    demo.wait_for()
     # A real browser must enforce the built policy, not just parse its metadata.
     # Only synthetic, inert markers are used; no external host is contacted.
     page.evaluate("""() => {
@@ -64,6 +86,7 @@ with sync_playwright() as p:
     page.get_by_role("heading",name="By side").wait_for()
     page.reload()
     page.get_by_text("+$156.50",exact=True).first.wait_for()
+    assert not page.get_by_role("button",name="Try sample data",exact=True).is_visible()
     page.get_by_role("button",name="Settings",exact=True).click()
     with page.expect_download() as dl:
         page.get_by_role("button",name="Export JSON backup").click()
